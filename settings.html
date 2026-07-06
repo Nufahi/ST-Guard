@@ -1,0 +1,60 @@
+<div class="st-guard-settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b><i class="fa-solid fa-shield-halved"></i> <span data-i18n="app">ST-Guard</span></b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content" id="stg_settings_root">
+
+            <div class="stg-tabs">
+                <div class="stg-tab is-active" data-tab="scan" data-i18n="tab.scan">Scanner</div>
+                <div class="stg-tab" data-tab="orphans" data-i18n="tab.orphans">Leftovers</div>
+            </div>
+
+            <!-- ============ Scanner tab ============ -->
+            <div class="stg-tab-page" data-page="scan">
+                <div class="stg-note stg-disclaimer" data-i18n="scan.disclaimer">
+                    Static analysis is advisory: it highlights suspicious patterns but cannot
+                    give a definitive verdict. Review findings before drawing conclusions.
+                </div>
+                <label class="checkbox_label">
+                    <input type="checkbox" id="stg_autoscan">
+                    <span data-i18n="opt.autoscan">Scan automatically on startup</span>
+                </label>
+                <label class="checkbox_label">
+                    <input type="checkbox" id="stg_alert_high">
+                    <span data-i18n="opt.alertHigh">Show a notification for high-risk findings</span>
+                </label>
+                <div class="stg-actions">
+                    <div class="menu_button" id="stg_scan_btn">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <span data-i18n="scan.run">Scan extensions</span>
+                    </div>
+                    <span class="stg-status" id="stg_scan_status"></span>
+                </div>
+                <div id="stg_scan_results"></div>
+            </div>
+
+            <!-- ============ Orphans tab ============ -->
+            <div class="stg-tab-page" data-page="orphans" style="display:none">
+                <div class="stg-note" data-i18n="orphans.intro">
+                    Finds data left behind by removed extensions: settings entries, browser
+                    storage keys and stale cache. A JSON backup is downloaded before any cleanup.
+                </div>
+                <div class="stg-actions">
+                    <div class="menu_button" id="stg_orphans_btn">
+                        <i class="fa-solid fa-broom"></i>
+                        <span data-i18n="orphans.run">Find leftovers</span>
+                    </div>
+                    <div class="menu_button" id="stg_clean_btn" style="display:none">
+                        <i class="fa-solid fa-trash-can"></i>
+                        <span data-i18n="orphans.clean">Backup &amp; delete selected</span>
+                    </div>
+                    <span class="stg-status" id="stg_orphans_status"></span>
+                </div>
+                <div id="stg_orphans_results"></div>
+            </div>
+
+        </div>
+    </div>
+</div>
