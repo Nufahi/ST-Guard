@@ -11,6 +11,12 @@ import { detectOrphans, detectStaleCaches, buildBackup, downloadBackup, cleanOrp
 let lastResults = [];
 let lastOrphans = null;
 
+/** Enable/disable a div-based pill button (toggles the .disabled class the
+ *  stylesheet reacts to, since <div> has no native disabled state). */
+function setBtnDisabled($btn, disabled) {
+    $btn.toggleClass('disabled', !!disabled).attr('aria-disabled', disabled ? 'true' : 'false');
+}
+
 function riskBadge(risk) {
     const name = RISK_NAMES[risk] || 'none';
     return `<span class="stg-badge stg-risk-${name}">${escapeHtml(t('risk.' + name))}</span>`;
@@ -93,7 +99,7 @@ export function renderResults(results) {
 export async function runScan(original) {
     const $btn = $('#stg_scan_btn');
     const $status = $('#stg_scan_status');
-    $btn.prop('disabled', true);
+    setBtnDisabled($btn, true);
     try {
         const results = await scanAll((cur, total, name) => {
             $status.text(t('scan.progress', { cur, total, name }));
@@ -117,7 +123,7 @@ export async function runScan(original) {
         $status.text(t('scan.failed'));
         return [];
     } finally {
-        $btn.prop('disabled', false);
+        setBtnDisabled($btn, false);
     }
 }
 
@@ -125,55 +131,140 @@ export async function runScan(original) {
 // Orphans tab
 // ----------------------------------------------------------------------
 
-function orphanRow(kind, key, size, preview) {
+// Which leftovers to show:
+//   'both'     -> removed-extension orphans + installed-but-disabled data (default)
+//   'all'      -> everything (orphans + disabled data + artifacts + stale)
+//   'disabled' -> ONLY installed-but-disabled extension data
+let currentFilter = 'both';
+let lastStale = null;
+
+export const ORPHAN_FILTERS = ['all', 'disabled', 'both'];
+
+/** kind -> whether the row is auto-checked. Only data from REMOVED
+ *  extensions is auto-checked; data of still-installed (disabled) ones is not. */
+function isRemovedKind(kind) {
+    return kind === 'settings' || kind === 'local' || kind === 'disabled';
+}
+
+function orphanRow(kind, key, size, preview, extLabel) {
     const sizeText = size >= 1024 ? (size / 1024).toFixed(1) + ' KB' : size + ' B';
+    const checked = isRemovedKind(kind) ? 'checked' : '';
+    const badge = extLabel
+        ? `<span class="stg-installed-badge" title="${escapeHtml(t('orphans.installedTip'))}">${escapeHtml(t('orphans.installedBadge'))}</span>`
+        : '';
     return `
-        <label class="stg-orphan">
-            <input type="checkbox" class="stg-orphan-cb" data-kind="${kind}" data-key="${escapeHtml(key)}" checked>
+        <label class="stg-orphan${checked ? ' is-selected' : ''}">
+            <input type="checkbox" class="stg-orphan-cb" data-kind="${kind}" data-key="${escapeHtml(key)}" ${checked}>
             <span class="stg-orphan-key"><code>${escapeHtml(key)}</code></span>
+            ${badge}
             <span class="stg-orphan-size">${sizeText}</span>
             <details class="stg-orphan-preview"><summary>${escapeHtml(t('orphans.preview'))}</summary><pre>${escapeHtml(preview)}</pre></details>
         </label>`;
 }
 
 export function renderOrphans(data, staleCaches) {
-    lastOrphans = data;
+    if (data) lastOrphans = data;
+    if (staleCaches !== undefined) lastStale = staleCaches;
+    data = lastOrphans;
+    staleCaches = lastStale;
+
     const $box = $('#stg_orphans_results');
-    if (!$box.length) return;
+    if (!$box.length || !data) return;
+
+    const showRemoved = currentFilter === 'all' || currentFilter === 'both';
+    const showDisabled = currentFilter === 'all' || currentFilter === 'both' || currentFilter === 'disabled';
+    const showExtras = currentFilter === 'all';
 
     const parts = [];
 
-    if (data.settingsOrphans.length) {
-        parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.settingsTitle'))}</div>`);
-        parts.push(data.settingsOrphans.map((o) => orphanRow('settings', o.key, o.size, o.preview)).join(''));
-    }
-    if (data.localOrphans.length) {
-        parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.localTitle'))}</div>`);
-        parts.push(data.localOrphans.map((o) => orphanRow('local', o.key, o.size, o.preview)).join(''));
-    }
-    if (data.disabledOrphans.length) {
-        parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.disabledTitle'))}</div>`);
-        parts.push(data.disabledOrphans.map((n) => orphanRow('disabled', n, 0, n)).join(''));
-    }
-    if (data.artifacts.length) {
-        parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.artifactsTitle'))}</div>`);
-        parts.push(`<div class="stg-note">${escapeHtml(t('orphans.artifactsNote'))}</div>`);
-        parts.push(data.artifacts.map((a) =>
-            `<div class="stg-artifact"><code>${escapeHtml(a.type)}</code> ${escapeHtml(a.name)} <span class="stg-ext-meta">(${escapeHtml(t('orphans.artifactHint', { hint: a.hint }))})</span></div>`,
-        ).join(''));
-    }
-    if (Array.isArray(staleCaches) && staleCaches.length) {
-        parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.staleTitle'))}</div>`);
-        parts.push(`<div class="stg-note">${escapeHtml(t('orphans.staleNote', { names: staleCaches.join(', ') }))}</div>`);
+    // ---- Removed-extension leftovers (auto-checked) ----
+    if (showRemoved) {
+        if (data.settingsOrphans.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.settingsTitle'))}</div>`);
+            parts.push(data.settingsOrphans.map((o) => orphanRow('settings', o.key, o.size, o.preview)).join(''));
+        }
+        if (data.localOrphans.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.localTitle'))}</div>`);
+            parts.push(data.localOrphans.map((o) => orphanRow('local', o.key, o.size, o.preview)).join(''));
+        }
+        if (data.disabledOrphans.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.disabledTitle'))}</div>`);
+            parts.push(data.disabledOrphans.map((n) => orphanRow('disabled', n, 0, n)).join(''));
+        }
     }
 
-    const hasCleanable = data.settingsOrphans.length || data.localOrphans.length || data.disabledOrphans.length;
+    // ---- Installed-but-disabled extension data (NOT auto-checked) ----
+    if (showDisabled) {
+        const dSettings = data.disabledDataSettings || [];
+        const dLocal = data.disabledDataLocal || [];
+        if (dSettings.length || dLocal.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.disabledDataTitle'))}</div>`);
+            parts.push(`<div class="stg-note">${escapeHtml(t('orphans.disabledDataNote'))}</div>`);
+            parts.push(dSettings.map((o) => orphanRow('disabled-settings', o.key, o.size, o.preview, o.ext)).join(''));
+            parts.push(dLocal.map((o) => orphanRow('disabled-local', o.key, o.size, o.preview, o.ext)).join(''));
+        }
+    }
+
+    // ---- Extras: artifacts + stale cache (only in "all") ----
+    if (showExtras) {
+        if (data.artifacts.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.artifactsTitle'))}</div>`);
+            parts.push(`<div class="stg-note">${escapeHtml(t('orphans.artifactsNote'))}</div>`);
+            parts.push(data.artifacts.map((a) =>
+                `<div class="stg-artifact"><code>${escapeHtml(a.type)}</code> ${escapeHtml(a.name)} <span class="stg-ext-meta">(${escapeHtml(t('orphans.artifactHint', { hint: a.hint }))})</span></div>`,
+            ).join(''));
+        }
+        if (Array.isArray(staleCaches) && staleCaches.length) {
+            parts.push(`<div class="stg-group-title">${escapeHtml(t('orphans.staleTitle'))}</div>`);
+            parts.push(`<div class="stg-note">${escapeHtml(t('orphans.staleNote', { names: staleCaches.join(', ') }))}</div>`);
+        }
+    }
+
     if (!parts.length) {
         $box.html(`<div class="stg-note">${escapeHtml(t('orphans.none'))}</div>`);
     } else {
         $box.html(parts.join(''));
+        wireOrphanCheckboxes($box);
     }
-    $('#stg_clean_btn').prop('disabled', !hasCleanable).toggle(!!hasCleanable);
+
+    // The clean button acts on whatever is currently checked.
+    updateCleanButton();
+}
+
+/** Keep the row's selected style in sync with its checkbox. */
+function wireOrphanCheckboxes($box) {
+    $box.find('.stg-orphan-cb').off('change.stgorph').on('change.stgorph', function () {
+        $(this).closest('.stg-orphan').toggleClass('is-selected', this.checked);
+        updateCleanButton();
+    });
+}
+
+function updateCleanButton() {
+    const anyChecked = $('#stg_orphans_results .stg-orphan-cb:checked').length > 0;
+    setBtnDisabled($('#stg_clean_btn'), !anyChecked);
+    $('#stg_clean_btn').toggle(anyChecked);
+}
+
+/** Switch the active leftovers filter and re-render from cached results. */
+export function setOrphanFilter(filter) {
+    if (!ORPHAN_FILTERS.includes(filter)) return;
+    currentFilter = filter;
+    const s = getSettings();
+    s.orphanFilter = filter;
+    save();
+    // Reflect active state on the segmented control.
+    $('#stg_settings_root .stg-seg-btn').each(function () {
+        $(this).toggleClass('is-active', this.getAttribute('data-filter') === filter);
+    });
+    renderOrphans();
+}
+
+export function initOrphanFilter() {
+    const s = getSettings();
+    if (ORPHAN_FILTERS.includes(s.orphanFilter)) currentFilter = s.orphanFilter;
+    $('#stg_settings_root .stg-seg-btn').each(function () {
+        $(this).toggleClass('is-active', this.getAttribute('data-filter') === currentFilter);
+    });
 }
 
 function collectSelection() {
@@ -181,8 +272,8 @@ function collectSelection() {
     $('#stg_orphans_results .stg-orphan-cb:checked').each(function () {
         const kind = this.getAttribute('data-kind');
         const key = this.getAttribute('data-key');
-        if (kind === 'settings') selection.settingsKeys.push(key);
-        else if (kind === 'local') selection.localKeys.push(key);
+        if (kind === 'settings' || kind === 'disabled-settings') selection.settingsKeys.push(key);
+        else if (kind === 'local' || kind === 'disabled-local') selection.localKeys.push(key);
         else if (kind === 'disabled') selection.disabledNames.push(key);
     });
     return selection;
@@ -191,7 +282,7 @@ function collectSelection() {
 export async function runOrphanScan() {
     const $btn = $('#stg_orphans_btn');
     const $status = $('#stg_orphans_status');
-    $btn.prop('disabled', true);
+    setBtnDisabled($btn, true);
     $status.text(t('orphans.scanning'));
     try {
         const [data, stale] = await Promise.all([detectOrphans(), detectStaleCaches()]);
@@ -201,7 +292,7 @@ export async function runOrphanScan() {
         console.error(`${LOG_PREFIX} orphan scan failed`, e);
         $status.text(t('orphans.failed'));
     } finally {
-        $btn.prop('disabled', false);
+        setBtnDisabled($btn, false);
     }
 }
 

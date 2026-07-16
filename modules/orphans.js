@@ -65,11 +65,18 @@ function matchesInstalled(key, installedVariantSets) {
 /**
  * Detect orphaned data.
  * Returns {
- *   settingsOrphans:  [{ key, size, preview }],
- *   localOrphans:     [{ key, size, preview }],
- *   disabledOrphans:  [name],
- *   artifacts:        [{ type, name, hint }],   // detect-only
+ *   settingsOrphans:     [{ key, size, preview }],   // REMOVED ext -> settings.json
+ *   localOrphans:        [{ key, size, preview }],   // REMOVED ext -> localStorage
+ *   disabledOrphans:     [name],                     // REMOVED ext still in disabledExtensions
+ *   disabledDataSettings:[{ key, size, preview, ext }], // INSTALLED-but-disabled ext -> settings.json
+ *   disabledDataLocal:   [{ key, size, preview, ext }], // INSTALLED-but-disabled ext -> localStorage
+ *   artifacts:           [{ type, name, hint }],     // detect-only
  * }
+ *
+ * IMPORTANT distinction:
+ *   - "orphan*" data belongs to a REMOVED extension  -> safe to delete (auto-checked).
+ *   - "disabledData*" belongs to an extension that is STILL INSTALLED but disabled
+ *     -> NOT safe to blindly delete (never auto-checked); shown for awareness only.
  */
 export async function detectOrphans() {
     const c = ctx();
@@ -77,27 +84,55 @@ export async function detectOrphans() {
     const installedVariantSets = installed.map((e) => nameVariants(e.dir));
     const extensionSettings = c.extensionSettings || {};
 
-    // ---- 1. extensionSettings orphans -------------------------------
+    // Set of installed extensions that are currently DISABLED (installed on disk
+    // but listed in disabledExtensions). Each entry keeps its variant set so we
+    // can attribute settings/localStorage keys back to a specific extension.
+    const disabledList = Array.isArray(extensionSettings.disabledExtensions)
+        ? extensionSettings.disabledExtensions : [];
+    const disabledBare = new Set(disabledList.map((n) => String(n).replace(/^third-party\//, '')));
+    const installedDisabled = installed
+        .filter((e) => disabledBare.has(e.dir))
+        .map((e) => ({ dir: e.dir, variants: nameVariants(e.dir) }));
+
+    function matchDisabledExt(key) {
+        const kv = nameVariants(key);
+        for (const d of installedDisabled) {
+            for (const v of d.variants) {
+                if (kv.has(v)) return d.dir;
+            }
+        }
+        return null;
+    }
+
+    function previewOf(value) {
+        const str = typeof value === 'string' ? value : (() => {
+            try { return JSON.stringify(value); } catch (e) { return '(unserializable)'; }
+        })();
+        return { size: str.length, preview: str.length > 300 ? str.slice(0, 300) + '…' : str };
+    }
+
+    // ---- 1. extensionSettings: split orphans vs disabled-but-installed ----
     const settingsOrphans = [];
+    const disabledDataSettings = [];
     for (const key of Object.keys(extensionSettings)) {
         if (BUILTIN_KEYS.has(key)) continue;
-        if (matchesInstalled(key, installedVariantSets)) continue;
-        let size = 0;
-        let preview = '';
-        try {
-            const json = JSON.stringify(extensionSettings[key]);
-            size = json.length;
-            preview = json.length > 300 ? json.slice(0, 300) + '…' : json;
-        } catch (e) {
-            preview = '(unserializable)';
+        if (matchesInstalled(key, installedVariantSets)) {
+            // Belongs to an installed extension. Only surface it if that
+            // extension is currently disabled (awareness only).
+            const ext = matchDisabledExt(key);
+            if (ext) {
+                const { size, preview } = previewOf(extensionSettings[key]);
+                disabledDataSettings.push({ key, size, preview, ext });
+            }
+            continue;
         }
+        const { size, preview } = previewOf(extensionSettings[key]);
         settingsOrphans.push({ key, size, preview });
     }
 
-    // ---- 2. localStorage orphans -------------------------------------
-    // Heuristic: keys that LOOK extension-owned (st/sillytavern/extension
-    // prefixes or known third-party naming) but match no installed extension.
+    // ---- 2. localStorage: split orphans vs disabled-but-installed ----------
     const localOrphans = [];
+    const disabledDataLocal = [];
     const LS_EXT_HINT = /^(st[-_]|sillytavern|ext[-_]|extension[-_])/i;
     try {
         for (let i = 0; i < localStorage.length; i++) {
@@ -107,13 +142,14 @@ export async function detectOrphans() {
             if (['language', 'accountStorage'].includes(key)) continue;
             if (key.startsWith('SillyTavern.')) continue; // core namespaced
             if (!LS_EXT_HINT.test(key)) continue;
-            if (matchesInstalled(key, installedVariantSets)) continue;
             const value = localStorage.getItem(key) || '';
-            localOrphans.push({
-                key,
-                size: value.length,
-                preview: value.length > 300 ? value.slice(0, 300) + '…' : value,
-            });
+            const { size, preview } = previewOf(value);
+            if (matchesInstalled(key, installedVariantSets)) {
+                const ext = matchDisabledExt(key);
+                if (ext) disabledDataLocal.push({ key, size, preview, ext });
+                continue;
+            }
+            localOrphans.push({ key, size, preview });
         }
     } catch (e) {
         console.warn(`${LOG_PREFIX} localStorage inspection failed`, e);
@@ -121,8 +157,7 @@ export async function detectOrphans() {
 
     // ---- 3. disabledExtensions orphans --------------------------------
     const disabledOrphans = [];
-    const disabled = Array.isArray(extensionSettings.disabledExtensions)
-        ? extensionSettings.disabledExtensions : [];
+    const disabled = disabledList;
     const installedFullNames = new Set();
     for (const e of installed) {
         installedFullNames.add(e.dir);
@@ -155,7 +190,11 @@ export async function detectOrphans() {
         }
     } catch (e) { /* ignore */ }
 
-    return { settingsOrphans, localOrphans, disabledOrphans, artifacts };
+    return {
+        settingsOrphans, localOrphans, disabledOrphans,
+        disabledDataSettings, disabledDataLocal,
+        artifacts,
+    };
 }
 
 // ----------------------------------------------------------------------

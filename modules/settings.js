@@ -9,6 +9,8 @@ export const defaultSettings = {
     // extension names (manifest folder names) the user explicitly trusts;
     // findings for them are still listed but never alerted
     trusted: [],
+    // active leftovers filter: 'all' | 'disabled' | 'both'
+    orphanFilter: 'both',
     // last scan results cache: { time, results: [...] } (not persisted heavily)
     lastScanTime: 0,
 };

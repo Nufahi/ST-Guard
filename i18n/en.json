@@ -62,6 +62,13 @@
     "alert.highRisk": "High-risk findings in: {{names}}. Open ST-Guard for details.",
 
     "orphans.intro": "Finds data left behind by removed extensions: settings entries, browser storage keys and stale cache. A JSON backup is downloaded before any cleanup.",
+    "orphans.filter.all": "All",
+    "orphans.filter.disabled": "Disabled",
+    "orphans.filter.both": "Removed + disabled",
+    "orphans.disabledDataTitle": "Data of disabled (but still installed) extensions",
+    "orphans.disabledDataNote": "These extensions are still installed — their data is shown for awareness only and is NOT selected by default, so it won't be deleted accidentally.",
+    "orphans.installedBadge": "installed",
+    "orphans.installedTip": "This extension is still installed (only disabled). Its data is not auto-selected for deletion.",
     "orphans.run": "Find leftovers",
     "orphans.clean": "Backup & delete selected",
     "orphans.scanning": "Searching for leftovers…",
