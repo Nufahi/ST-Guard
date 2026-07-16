@@ -85,5 +85,13 @@
     "orphans.staleNote": "Cached files differ from disk for: {{names}}. Do a hard refresh (Ctrl+F5) to load the current version.",
     "orphans.confirmTitle": "Delete leftovers?",
     "orphans.confirmText": "Delete {{n}} selected item(s)? A JSON backup will be downloaded first.",
-    "orphans.cleaned": "Cleaned: {{s}} settings entries, {{l}} localStorage keys, {{d}} disabled-list entries."
+    "orphans.cleaned": "Cleaned: {{s}} settings entries, {{l}} localStorage keys, {{d}} disabled-list entries.",
+
+    "restore.run": "Restore from backup",
+    "restore.tip": "Load a previously downloaded st-guard-backup-*.json to put the data back.",
+    "restore.confirmTitle": "Restore from backup?",
+    "restore.confirmText": "This will write the backup's settings and localStorage entries back. Existing values with the same keys will be overwritten. Continue?",
+    "restore.done": "Restored: {{s}} settings entries, {{l}} localStorage keys, {{d}} disabled-list entries. Reload the page (F5) to apply.",
+    "restore.parseError": "Could not read the file — is it a valid JSON backup?",
+    "restore.invalid": "This does not look like an ST-Guard backup file."
 }

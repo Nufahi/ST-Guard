@@ -6,7 +6,7 @@
 import { LOG_PREFIX, EXT_PATH } from './modules/constants.js';
 import { i18nLoad, t, i18nApplyDom } from './modules/i18n.js';
 import { initSettings, save } from './modules/settings.js';
-import { runScan, runOrphanScan, runClean, setOrphanFilter, initOrphanFilter } from './modules/report.js';
+import { runScan, runOrphanScan, runClean, runRestore, setOrphanFilter, initOrphanFilter } from './modules/report.js';
 
 jQuery(async function () {
     'use strict';
@@ -53,6 +53,7 @@ jQuery(async function () {
         $('#stg_scan_btn').off('click.stg').on('click.stg', () => runScan());
         $('#stg_orphans_btn').off('click.stg').on('click.stg', () => runOrphanScan());
         $('#stg_clean_btn').off('click.stg').on('click.stg', () => runClean());
+        $('#stg_restore_btn').off('click.stg').on('click.stg', () => runRestore());
 
         // Leftovers filter (segmented control)
         initOrphanFilter();

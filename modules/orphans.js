@@ -274,6 +274,70 @@ export function cleanOrphans(selection) {
     return { removedSettings, removedLocal, removedDisabled };
 }
 
+/**
+ * Restore data from a backup object previously produced by buildBackup().
+ * Re-writes extensionSettings entries, localStorage keys and re-adds
+ * disabledExtensions names. Existing values are overwritten.
+ * Returns { restoredSettings, restoredLocal, restoredDisabled } or throws
+ * if the object is not a recognisable ST-Guard backup.
+ */
+export function restoreBackup(backup) {
+    if (!backup || typeof backup !== 'object') {
+        throw new Error('invalid backup: not an object');
+    }
+    const hasKnownShape =
+        backup.extensionSettings || backup.localStorage || backup.disabledExtensions;
+    if (!hasKnownShape) {
+        throw new Error('invalid backup: missing expected fields');
+    }
+
+    const c = ctx();
+    let restoredSettings = 0;
+    let restoredLocal = 0;
+    let restoredDisabled = 0;
+
+    // extensionSettings
+    const es = backup.extensionSettings;
+    if (es && typeof es === 'object' && c.extensionSettings) {
+        for (const key of Object.keys(es)) {
+            if (es[key] === undefined) continue;
+            c.extensionSettings[key] = es[key];
+            restoredSettings++;
+        }
+    }
+
+    // localStorage
+    const ls = backup.localStorage;
+    if (ls && typeof ls === 'object') {
+        for (const key of Object.keys(ls)) {
+            const val = ls[key];
+            if (val === null || val === undefined) continue;
+            try { localStorage.setItem(key, String(val)); restoredLocal++; } catch (e) { /* ignore */ }
+        }
+    }
+
+    // disabledExtensions (merge without duplicates)
+    const dis = backup.disabledExtensions;
+    if (Array.isArray(dis) && dis.length && c.extensionSettings) {
+        if (!Array.isArray(c.extensionSettings.disabledExtensions)) {
+            c.extensionSettings.disabledExtensions = [];
+        }
+        const set = new Set(c.extensionSettings.disabledExtensions);
+        for (const name of dis) {
+            if (!set.has(name)) {
+                c.extensionSettings.disabledExtensions.push(name);
+                set.add(name);
+                restoredDisabled++;
+            }
+        }
+    }
+
+    if (restoredSettings || restoredDisabled) {
+        try { c.saveSettingsDebounced(); } catch (e) { console.error(`${LOG_PREFIX} save failed`, e); }
+    }
+    return { restoredSettings, restoredLocal, restoredDisabled };
+}
+
 // ----------------------------------------------------------------------
 // Stale HTTP cache detection
 // ----------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { RISK, RISK_NAMES, escapeHtml, LOG_PREFIX } from './constants.js';
 import { t } from './i18n.js';
 import { getSettings, save } from './settings.js';
 import { scanAll } from './scanner.js';
-import { detectOrphans, detectStaleCaches, buildBackup, downloadBackup, cleanOrphans } from './orphans.js';
+import { detectOrphans, detectStaleCaches, buildBackup, downloadBackup, cleanOrphans, restoreBackup } from './orphans.js';
 
 let lastResults = [];
 let lastOrphans = null;
@@ -329,4 +329,78 @@ export async function runClean(original) {
     }
     // refresh the list
     await runOrphanScan();
+}
+
+// ----------------------------------------------------------------------
+// Restore from a previously downloaded backup JSON.
+// ----------------------------------------------------------------------
+
+export async function runRestore(original) {
+    const $status = $('#stg_orphans_status');
+
+    // Ask the user to pick the backup file.
+    const file = await pickJsonFile();
+    if (!file) return;
+
+    let backup;
+    try {
+        const text = await file.text();
+        backup = JSON.parse(text);
+    } catch (e) {
+        console.error(`${LOG_PREFIX} restore: cannot parse file`, e);
+        toast(original, 'error', t('restore.parseError'));
+        return;
+    }
+
+    // Confirm.
+    let confirmed = false;
+    try {
+        const c = SillyTavern.getContext();
+        if (c.Popup?.show?.confirm) {
+            confirmed = await c.Popup.show.confirm(t('restore.confirmTitle'), t('restore.confirmText'));
+        } else {
+            confirmed = window.confirm(t('restore.confirmText'));
+        }
+    } catch (e) {
+        confirmed = window.confirm(t('restore.confirmText'));
+    }
+    if (!confirmed) return;
+
+    try {
+        const res = restoreBackup(backup);
+        const msg = t('restore.done', {
+            s: res.restoredSettings, l: res.restoredLocal, d: res.restoredDisabled,
+        });
+        toast(original, 'success', msg);
+        $status.text('');
+        // If the leftovers list is currently shown, refresh it.
+        if ($('#stg_orphans_results').children().length) await runOrphanScan();
+    } catch (e) {
+        console.error(`${LOG_PREFIX} restore failed`, e);
+        toast(original, 'error', t('restore.invalid'));
+    }
+}
+
+/** Open a native file picker limited to JSON. Resolves with a File or null. */
+function pickJsonFile() {
+    return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'application/json,.json';
+        input.style.display = 'none';
+        input.addEventListener('change', () => {
+            const f = input.files && input.files[0] ? input.files[0] : null;
+            input.remove();
+            resolve(f);
+        });
+        // If the dialog is cancelled, there is no reliable event; clean up lazily.
+        document.body.appendChild(input);
+        input.click();
+    });
+}
+
+function toast(original, kind, message) {
+    if (typeof toastr === 'undefined') return;
+    const fn = (original && original[kind]) || toastr[kind] || toastr.info;
+    fn.call(toastr, message, t('app'));
 }
