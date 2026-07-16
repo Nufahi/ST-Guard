@@ -15,7 +15,7 @@
  * backup before deleting anything.
  * ============================================================ */
 import { LOG_PREFIX } from './constants.js';
-import { discoverExtensions } from './discovery.js';
+import { discoverExtensions, collectExtensionNameHints } from './discovery.js';
 
 function ctx() { return SillyTavern.getContext(); }
 
@@ -52,11 +52,36 @@ function nameVariants(name) {
     return v;
 }
 
+/** Build a combined variant set from several name hints for one extension. */
+function variantsFromHints(hints) {
+    const set = new Set();
+    for (const h of hints) for (const v of nameVariants(h)) set.add(v);
+    return set;
+}
+
+// Minimum token length before we allow a fuzzy substring match. Short tokens
+// (e.g. "note", "sd", "tts") collide far too easily, so those require an exact
+// variant match only.
+const FUZZY_MIN_LEN = 5;
+
+/** True if the key plausibly belongs to one of the installed extensions.
+ *  Matching is deliberately GENEROUS: it is far safer to keep a real leftover
+ *  in the list unmatched-by-mistake than to flag data of an INSTALLED
+ *  extension as "removed" and auto-select it for deletion. */
 function matchesInstalled(key, installedVariantSets) {
     const keyVariants = nameVariants(key);
     for (const instSet of installedVariantSets) {
         for (const kv of keyVariants) {
             if (instSet.has(kv)) return true;
+            // Substring match for reasonably long tokens in either direction:
+            // e.g. key "worldInfoDrawerSettings" vs installed "worldInfoDrawer".
+            if (kv.length >= FUZZY_MIN_LEN) {
+                for (const iv of instSet) {
+                    if (iv.length >= FUZZY_MIN_LEN && (iv.includes(kv) || kv.includes(iv))) {
+                        return true;
+                    }
+                }
+            }
         }
     }
     return false;
@@ -81,7 +106,11 @@ function matchesInstalled(key, installedVariantSets) {
 export async function detectOrphans() {
     const c = ctx();
     const installed = await discoverExtensions();
-    const installedVariantSets = installed.map((e) => nameVariants(e.dir));
+    // Build a rich variant set per extension from folder name + manifest hints
+    // (display_name / entry / repo), since the settings key rarely equals the
+    // folder name.
+    const hintSets = await Promise.all(installed.map((e) => collectExtensionNameHints(e)));
+    const installedVariantSets = hintSets.map((hints) => variantsFromHints(hints));
     const extensionSettings = c.extensionSettings || {};
 
     // Set of installed extensions that are currently DISABLED (installed on disk
@@ -91,14 +120,20 @@ export async function detectOrphans() {
         ? extensionSettings.disabledExtensions : [];
     const disabledBare = new Set(disabledList.map((n) => String(n).replace(/^third-party\//, '')));
     const installedDisabled = installed
-        .filter((e) => disabledBare.has(e.dir))
-        .map((e) => ({ dir: e.dir, variants: nameVariants(e.dir) }));
+        .map((e, i) => ({ e, variants: installedVariantSets[i] }))
+        .filter(({ e }) => disabledBare.has(e.dir))
+        .map(({ e, variants }) => ({ dir: e.dir, variants }));
 
     function matchDisabledExt(key) {
         const kv = nameVariants(key);
         for (const d of installedDisabled) {
             for (const v of d.variants) {
                 if (kv.has(v)) return d.dir;
+                if (v.length >= FUZZY_MIN_LEN) {
+                    for (const k of kv) {
+                        if (k.length >= FUZZY_MIN_LEN && (k.includes(v) || v.includes(k))) return d.dir;
+                    }
+                }
             }
         }
         return null;

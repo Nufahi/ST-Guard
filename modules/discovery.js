@@ -61,6 +61,39 @@ export async function discoverExtensions() {
         });
 }
 
+/** Read an installed extension's manifest.json (or null). */
+export async function readManifest(ext) {
+    try {
+        const res = await fetch('/' + ext.baseUrl + '/manifest.json', { cache: 'no-cache' });
+        if (res.ok) return await res.json();
+    } catch (e) { /* ignore */ }
+    return null;
+}
+
+/**
+ * Collect every name an installed extension could plausibly use as its
+ * settings / localStorage key. Folder name is often NOT the settings key,
+ * so we also mine the manifest (display_name, js entry filename, homePage
+ * repo name) which is what authors typically base their key on.
+ * Returns an array of raw name strings (to be normalised by the caller).
+ */
+export async function collectExtensionNameHints(ext) {
+    const hints = [ext.dir];
+    const manifest = await readManifest(ext);
+    if (manifest && typeof manifest === 'object') {
+        if (typeof manifest.display_name === 'string') hints.push(manifest.display_name);
+        if (typeof manifest.js === 'string') {
+            // e.g. "index.js" -> "index" (rarely useful) but also "myExt.js" -> "myExt"
+            hints.push(manifest.js.replace(/^\.?\//, '').replace(/\.(m?js|cjs)$/i, ''));
+        }
+        if (typeof manifest.homePage === 'string') {
+            const repo = manifest.homePage.replace(/\/+$/, '').split('/').pop();
+            if (repo) hints.push(repo);
+        }
+    }
+    return hints.filter(Boolean);
+}
+
 /** Fetch a same-origin text file; returns null on any failure. */
 async function fetchText(url) {
     try {
