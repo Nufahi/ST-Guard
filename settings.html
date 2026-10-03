@@ -11,6 +11,7 @@
                 <div class="stg-tabs">
                     <div class="stg-tab is-active" data-tab="scan" data-i18n="tab.scan">Scanner</div>
                     <div class="stg-tab" data-tab="orphans" data-i18n="tab.orphans">Leftovers</div>
+                    <div class="stg-tab" data-tab="backups" data-i18n="tab.backups">Chats</div>
                 </div>
 
                 <!-- ============ Scanner tab ============ -->
@@ -39,6 +40,27 @@
                         <span class="stg-status" id="stg_scan_status"></span>
                     </div>
                     <div id="stg_scan_results"></div>
+                </div>
+
+                <div class="stg-tab-page" data-page="backups" style="display:none">
+                    <p class="stg-note" data-i18n="backup.intro"></p>
+                    <label class="stg-set-row stg-set-toggle">
+                        <span class="stg-set-text" data-i18n="backup.enabled"></span>
+                        <input type="checkbox" id="stg_chat_backups">
+                    </label>
+                    <label class="stg-set-row stg-set-toggle">
+                        <span class="stg-set-text" data-i18n="backup.autoRestore"></span>
+                        <input type="checkbox" id="stg_chat_auto_restore">
+                    </label>
+                    <div class="stg-actions">
+                        <button type="button" class="stg-btn stg-btn-primary" id="stg_backup_now" data-i18n="backup.now"></button>
+                        <button type="button" class="stg-btn" id="stg_backup_refresh" data-i18n="backup.refresh"></button>
+                        <button type="button" class="stg-btn" id="stg_backup_persist" data-i18n="backup.persist"></button>
+                    </div>
+                    <p class="stg-note" id="stg_backup_status" role="status" aria-live="polite"></p>
+                    <p class="stg-note" data-i18n="backup.restoreHelp"></p>
+                    <div id="stg_backup_list"></div>
+                    <p class="stg-note" data-i18n="backup.storageHelp"></p>
                 </div>
 
                 <!-- ============ Orphans tab ============ -->

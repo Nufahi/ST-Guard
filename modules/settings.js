@@ -6,6 +6,9 @@ export const defaultSettings = {
     autoScanOnStart: false,
     // show a toastr alert when a scan finds HIGH/CRITICAL issues
     alertOnHighRisk: true,
+    // Independent browser snapshots of the open chat.
+    chatBackups: true,
+    chatAutoRestore: true,
     // extension names (manifest folder names) the user explicitly trusts;
     // findings for them are still listed but never alerted
     trusted: [],
@@ -44,6 +47,8 @@ export function initSettings(context) {
     _saveSettingsDebounced = context.saveSettingsDebounced;
     _settings = mergeSettings(defaultSettings, _extensionSettings[MODULE_NAME]);
     if (!Array.isArray(_settings.trusted)) _settings.trusted = [];
+    if (typeof _settings.chatBackups !== 'boolean') _settings.chatBackups = true;
+    if (typeof _settings.chatAutoRestore !== 'boolean') _settings.chatAutoRestore = true;
     _extensionSettings[MODULE_NAME] = _settings;
     return _settings;
 }

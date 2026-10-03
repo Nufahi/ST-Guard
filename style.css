@@ -44,6 +44,7 @@
 /* ======================== */
 .st-guard-settings .stg-tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     margin: 0 0 12px;
     padding: 4px;
@@ -64,6 +65,26 @@
 }
 
 .st-guard-settings .stg-tab:hover { opacity: 1; }
+
+.st-guard-settings .stg-backup-row {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    margin-block: 8px;
+    border: 1px solid var(--stg-border);
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+}
+
+.st-guard-settings .stg-backup-row select {
+    width: 100%;
+    min-width: 0;
+}
+
+.st-guard-settings button.stg-btn {
+    color: inherit;
+    font: inherit;
+}
 
 .st-guard-settings .stg-tab.is-active {
     opacity: 1;

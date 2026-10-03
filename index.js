@@ -7,6 +7,7 @@ import { LOG_PREFIX, EXT_PATH } from './modules/constants.js';
 import { i18nLoad, t, i18nApplyDom } from './modules/i18n.js';
 import { initSettings, save } from './modules/settings.js';
 import { runScan, runOrphanScan, runClean, runRestore, setOrphanFilter, initOrphanFilter } from './modules/report.js';
+import { initChatBackups } from './modules/chat-backups.js';
 
 jQuery(async function () {
     'use strict';
@@ -24,6 +25,7 @@ jQuery(async function () {
 
     const context = SillyTavern.getContext();
     const settings = initSettings(context);
+    const chatBackups = initChatBackups(context);
 
     // -----------------------------------------------------------------
     // Settings panel injection
@@ -31,6 +33,7 @@ jQuery(async function () {
     function wirePanel() {
         const $root = $('#stg_settings_root');
         if (!$root.length) return false;
+        chatBackups.wirePanel();
 
         // Tabs
         $root.find('.stg-tab').off('click.stg').on('click.stg', function () {
@@ -107,6 +110,7 @@ jQuery(async function () {
     // Dispose (for hot-reload)
     // -----------------------------------------------------------------
     window.__stGuardDispose = function () {
+        chatBackups.dispose();
         clearInterval(wireTimer);
         clearTimeout(autoScanTimer);
         $('.st-guard-settings').remove();
