@@ -30,9 +30,31 @@ export function initChatBackups(context, accountLoader = loadAccount) {
     let recovering = false;
     let nextRecovery = 0;
     let revision = 0;
+    let dirty = true;
+    let lastProbe = null;
+    let lastCapture = 0;
+    let listDirty = true;
+    let panelVisible = false;
+    let panelObserver = null;
     const ctx = () => SillyTavern.getContext();
     const identity = () => account ? chatIdentity(ctx(), account) : null;
     const enabled = () => getSettings().chatBackups;
+
+    const streaming = () => generating || (ctx().streamingProcessor && !ctx().streamingProcessor.isFinished);
+
+    // Constant-time check for the usual in-place streaming/appending changes.
+    // A full audit once a minute also catches silent edits by other extensions
+    // to older messages, swipes or metadata that emit no ST event.
+    function probe(current) {
+        const c = ctx();
+        const last = c.chat?.[c.chat.length - 1];
+        return [current?.key, c.chat, c.chat?.length, last, last?.mes,
+            last?.swipe_id, last?.extra?.reasoning, c.chatMetadata];
+    }
+
+    function refreshIfVisible() {
+        if (panelVisible && listDirty) void refresh();
+    }
 
     function armRecovery() {
         recoveryKey = identity()?.key || null;
@@ -117,8 +139,14 @@ export function initChatBackups(context, accountLoader = loadAccount) {
                     if (!recovering && lastError !== 'restore') showStatus('backup.saved', { name: saved.name, n: saved.count,
                         time: new Date(saved.created).toLocaleTimeString() });
                     if (identity()?.key === key) checkLoss(result.head, snapshot.count);
-                    if (result.changed) void refresh();
-                } catch (error) { if (!disposed) fail(error); }
+                    if (result.changed) {
+                        listDirty = true;
+                        refreshIfVisible();
+                    }
+                } catch (error) {
+                    dirty = true;
+                    if (!disposed) fail(error);
+                }
             }
         } finally {
             running = false;
@@ -126,13 +154,19 @@ export function initChatBackups(context, accountLoader = loadAccount) {
         }
     }
 
-    function capture(reason = 'event') {
+    function capture(reason = 'event', force = false) {
         clearTimeout(timer);
         timer = null;
         if (disposed || !enabled() || !account) return;
         try {
             const current = identity();
+            const state = probe(current);
+            if (!force && !dirty && lastProbe?.every((value, index) => value === state[index]) &&
+                Date.now() - lastCapture < 60000) return;
             const snapshot = captureChat(ctx(), current, reason);
+            lastProbe = state;
+            lastCapture = Date.now();
+            dirty = false;
             if (snapshot) {
                 const previous = pending.get(snapshot.key);
                 pending.set(snapshot.key, { latest: snapshot,
@@ -143,12 +177,17 @@ export function initChatBackups(context, accountLoader = loadAccount) {
                     if (!disposed && identity()?.key === current.key) checkLoss(head, 0);
                 }).catch(fail);
             }
-        } catch (error) { fail(error); }
+        } catch (error) { dirty = true; fail(error); }
     }
 
-    function schedule() {
-        // Coalesce render/edit events; do not postpone indefinitely during a burst.
-        if (!timer) timer = setTimeout(() => capture('event'), 750);
+    function schedule(reason = 'event') {
+        if (disposed || !enabled()) return;
+        dirty = true;
+        // Streaming is checkpointed by the 15-second timer. Render/update
+        // events must not serialize a long conversation for every token.
+        if (streaming()) return;
+        // Bound the delay rather than resetting it on every event.
+        if (!timer) timer = setTimeout(() => capture(reason), 750);
     }
 
     async function download(snapshot) {
@@ -166,6 +205,7 @@ export function initChatBackups(context, accountLoader = loadAccount) {
         const token = ++renderToken;
         const list = document.getElementById('stg_backup_list');
         if (!list || !account || disposed) return;
+        listDirty = false;
         try {
             const heads = await store.list(account);
             if (disposed || token !== renderToken || !list.isConnected) return;
@@ -217,7 +257,7 @@ export function initChatBackups(context, accountLoader = loadAccount) {
                 row.append(title, select, actions);
                 list.append(row);
             }
-        } catch (error) { if (!disposed) fail(error); }
+        } catch (error) { listDirty = true; if (!disposed) fail(error); }
     }
 
     function wirePanel() {
@@ -228,7 +268,7 @@ export function initChatBackups(context, accountLoader = loadAccount) {
         checkbox.addEventListener('change', () => {
             getSettings().chatBackups = checkbox.checked;
             save();
-            if (enabled()) { capture('enabled'); armRecovery(); }
+            if (enabled()) { capture('enabled', true); armRecovery(); }
             else { pending.clear(); clearTimeout(timer); timer = null; }
             showStatus(status, statusParams);
         });
@@ -245,7 +285,7 @@ export function initChatBackups(context, accountLoader = loadAccount) {
                 const snapshot = captureChat(ctx(), identity(), 'manual');
                 if (!snapshot) { notify('backup.noChat', 'warning'); return; }
                 await download(snapshot);
-                capture('manual');
+                capture('manual', true);
             } catch (error) { fail(error); }
         });
         document.getElementById('stg_backup_refresh').addEventListener('click', refresh);
@@ -256,7 +296,14 @@ export function initChatBackups(context, accountLoader = loadAccount) {
             } catch (error) { fail(error); }
         });
         showStatus(status, statusParams);
-        void refresh();
+        const page = document.getElementById('stg_backup_list').closest('[data-page="backups"]');
+        if (typeof IntersectionObserver === 'function' && page) {
+            panelObserver = new IntersectionObserver(entries => {
+                panelVisible = entries.some(entry => entry.isIntersecting);
+                refreshIfVisible();
+            });
+            panelObserver.observe(page);
+        }
     }
 
     const events = context.eventTypes || context.event_types || {};
@@ -274,7 +321,7 @@ export function initChatBackups(context, accountLoader = loadAccount) {
             account = handle;
             capture('startup');
             armRecovery();
-            void refresh();
+            refreshIfVisible();
         } catch (error) { if (!disposed) fail(error); }
         finally { starting = false; }
     }
@@ -282,13 +329,17 @@ export function initChatBackups(context, accountLoader = loadAccount) {
     on('CHAT_CHANGED', () => {
         revision++;
         if (!account) void start();
-        else { capture('chat-open'); armRecovery(); }
+        else { capture('chat-open', true); armRecovery(); }
     });
     on('GENERATION_STARTED', () => { generating = true; revision++; recoveryKey = null; capture('generation-start'); });
     ['GENERATION_ENDED', 'GENERATION_STOPPED'].forEach(name => on(name, () => {
-        generating = false; capture(name);
+        generating = false;
+        dirty = true;
+        // ST may not have cleared its streaming processor yet. Always queue
+        // the final snapshot and coalesce ENDED/STOPPED/RECEIVED notifications.
+        if (!timer) timer = setTimeout(() => capture(name), 750);
     }));
-    on('MESSAGE_SENT', () => { revision++; recoveryKey = null; capture('message-sent'); });
+    on('MESSAGE_SENT', () => { revision++; recoveryKey = null; capture('message-sent', true); });
     ['MESSAGE_RECEIVED', 'MESSAGE_UPDATED',
         'MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_SWIPE_DELETED',
         'MESSAGE_REASONING_EDITED', 'MESSAGE_REASONING_DELETED', 'MESSAGE_FILE_EMBEDDED']
@@ -297,12 +348,12 @@ export function initChatBackups(context, accountLoader = loadAccount) {
             // An intentional edit/deletion in an already opened chat must not
             // undo the user's action by bringing the old conversation back.
             recoveryKey = null;
-            capture(name);
+            schedule(name);
         }));
-    ['CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED'].forEach(name => on(name, schedule));
+    ['CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED'].forEach(name => on(name, () => schedule(name)));
     on('CHAT_LOADED', armRecovery);
-    const onHidden = () => { if (document.visibilityState === 'hidden') capture('background'); };
-    const onPageHide = () => capture('pagehide');
+    const onHidden = () => { if (document.visibilityState === 'hidden') capture('background', true); };
+    const onPageHide = () => capture('pagehide', true);
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', onPageHide);
     const interval = setInterval(() => {
@@ -319,7 +370,9 @@ export function initChatBackups(context, accountLoader = loadAccount) {
             clearTimeout(timer);
             clearInterval(interval);
             clearTimeout(recoveryTimer);
+            panelObserver?.disconnect();
             pending.clear();
+            lastProbe = null;
             bindings.forEach(([event, handler]) => context.eventSource.removeListener(event, handler));
             document.removeEventListener('visibilitychange', onHidden);
             window.removeEventListener('pagehide', onPageHide);

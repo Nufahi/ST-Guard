@@ -104,6 +104,26 @@ test('aborted write preserves earlier backup and rotation state', async () => {
     await store.close();
 });
 
+test('duplicate and collapsed snapshots skip gzip and write transactions', async t => {
+    const store = new ChatBackupStore(new IDBFactory());
+    const initial = capture(context());
+    await store.put(initial);
+    const db = await store.open();
+    const transaction = db.transaction.bind(db);
+    let writes = 0;
+    t.mock.method(db, 'transaction', (...args) => {
+        if (args[1] === 'readwrite') writes++;
+        return transaction(...args);
+    });
+    t.mock.method(globalThis, 'CompressionStream', function () {
+        assert.fail('Unchanged or collapsed snapshots must not be compressed');
+    });
+    assert.equal((await store.put(initial)).changed, false);
+    assert.equal((await store.put(capture(context(1)))).changed, false);
+    assert.equal(writes, 0);
+    await store.close();
+});
+
 function server(c, { corrupt = false, switchChat = false, fail = false } = {}) {
     const calls = [];
     let saved;
@@ -221,5 +241,113 @@ test('event integration: empty reopened chat restores, intentional deletion does
         delete globalThis.document;
         delete globalThis.SillyTavern;
         delete globalThis.indexedDB;
+    }
+});
+
+test('backup scheduling coalesces bursts, checkpoints streaming and audits silent edits', async t => {
+    const { JSDOM } = require('jsdom');
+    const html = await readFile(new URL('../settings.html', import.meta.url), 'utf8');
+    const dom = new JSDOM(html, { pretendToBeVisual: true });
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.indexedDB = new IDBFactory();
+    const c = context();
+    c.extensionSettings = {};
+    c.eventSource = new EventEmitter();
+    c.eventTypes = Object.fromEntries(['CHAT_CHANGED', 'MESSAGE_SENT', 'MESSAGE_UPDATED',
+        'MESSAGE_EDITED', 'MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED',
+        'GENERATION_STARTED', 'GENERATION_ENDED', 'GENERATION_STOPPED'].map(name => [name, name]));
+    globalThis.SillyTavern = { getContext: () => c };
+    let visibility;
+    let disconnected = false;
+    globalThis.IntersectionObserver = class {
+        constructor(callback) { visibility = callback; }
+        observe() {}
+        disconnect() { disconnected = true; }
+    };
+    initSettings(c);
+    let serializations = 0;
+    c.chat[0].toJSON = function () { serializations++; return { mes: this.mes, is_user: this.is_user }; };
+    const snapshots = [];
+    let listReads = 0;
+    t.mock.method(ChatBackupStore.prototype, 'list', async () => { listReads++; return []; });
+    t.mock.method(ChatBackupStore.prototype, 'put', async snapshot => {
+        snapshots.push(snapshot);
+        return { changed: true, head: { key: snapshot.key, recent: [snapshot], peak: snapshot } };
+    });
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+    const backups = initChatBackups(c, async () => 'account');
+    const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+    try {
+        backups.wirePanel();
+        await flush();
+        assert.equal(serializations, 1);
+        assert.equal(listReads, 0, 'Hidden backup panel must not read/rebuild the list');
+        for (let i = 0; i < 3; i++) {
+            t.mock.timers.tick(15000);
+            await flush();
+        }
+        assert.equal(serializations, 1, 'Idle 15-second checks must not serialize history');
+        // An extension silently edits an older message and nested metadata.
+        c.chat[0].mes = 'Silent older edit';
+        c.chatMetadata.custom.nested = 'silent metadata';
+        t.mock.timers.tick(15000);
+        await flush();
+        assert.equal(serializations, 2);
+        assert.match(await snapshots.at(-1).blob.text(), /silent metadata/);
+        assert.match(await snapshots.at(-1).blob.text(), /Silent older edit/);
+
+        c.eventSource.emit('GENERATION_STARTED');
+        for (let i = 0; i < 100; i++) {
+            c.chat.at(-1).mes += ' token';
+            c.eventSource.emit('MESSAGE_UPDATED');
+            c.eventSource.emit('CHARACTER_MESSAGE_RENDERED');
+        }
+        t.mock.timers.tick(750);
+        await flush();
+        assert.equal(serializations, 2, 'Token bursts must wait for a checkpoint');
+        t.mock.timers.tick(14250);
+        await flush();
+        assert.equal(serializations, 3);
+        assert.match(await snapshots.at(-1).blob.text(), / token/);
+        c.chat.at(-1).mes += ' finished';
+        c.eventSource.emit('GENERATION_ENDED');
+        c.eventSource.emit('GENERATION_STOPPED');
+        c.eventSource.emit('MESSAGE_RECEIVED');
+        c.eventSource.emit('CHARACTER_MESSAGE_RENDERED');
+        t.mock.timers.tick(750);
+        await flush();
+        assert.equal(serializations, 4, 'Completion burst needs just one snapshot');
+        assert.match(await snapshots.at(-1).blob.text(), /finished/);
+        assert.equal(listReads, 0);
+        visibility([{ isIntersecting: true }]);
+        await flush();
+        assert.equal(listReads, 1, 'Opening the panel renders deferred changes');
+
+        c.chat[0].mes = 'Explicit edit';
+        c.eventSource.emit('MESSAGE_EDITED');
+        t.mock.timers.tick(750);
+        await flush();
+        assert.equal(serializations, 5);
+        assert.equal(listReads, 2, 'Visible panel updates after a changed backup');
+        visibility([{ isIntersecting: false }]);
+        // A chat switch must capture synchronously, even while writes are queued.
+        c.chatId = 'Another chat';
+        c.eventSource.emit('CHAT_CHANGED');
+        c.chat.splice(0);
+        await flush();
+        assert.equal(snapshots.at(-1).chatId, 'Another chat');
+        assert.match(await snapshots.at(-1).blob.text(), /Explicit edit/);
+        assert.equal(serializations, 6);
+        assert.equal(listReads, 2);
+    } finally {
+        backups.dispose();
+        assert.equal(disconnected, true);
+        dom.window.close();
+        delete globalThis.window;
+        delete globalThis.document;
+        delete globalThis.indexedDB;
+        delete globalThis.SillyTavern;
+        delete globalThis.IntersectionObserver;
     }
 });

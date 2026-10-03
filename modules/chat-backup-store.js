@@ -102,6 +102,14 @@ export class ChatBackupStore {
         const digest = globalThis.crypto?.subtle
             ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await snapshot.blob.arrayBuffer())))
                 .map(byte => byte.toString(16).padStart(2, '0')).join('') : null;
+        const unchanged = previous => previous && (
+            (previous.peak?.count >= 2 && snapshot.count <= 1) ||
+            (digest && previous.recent[0]?.digest === digest));
+        // Most event bursts/reloads produce the same content. Avoid gzip and a
+        // strict write transaction for those snapshots. Recheck inside the write
+        // transaction below because another tab may update the head meanwhile.
+        const previous = await this.read('chats', snapshot.key);
+        if (unchanged(previous)) return { head: previous, changed: false };
         snapshot = await packSnapshot(snapshot);
         const db = await this.open();
         return new Promise((resolve, reject) => {
@@ -117,11 +125,7 @@ export class ChatBackupStore {
                 // Even repeated reloads of a broken chat must not rotate away
                 // the last usable versions. A real single-user-message chat is
                 // still retained by the protected peak if it is shortened.
-                if (previous?.peak?.count >= 2 && snapshot.count <= 1) {
-                    result = { head: previous, changed: false };
-                    return;
-                }
-                if (digest && previous?.recent[0]?.digest === digest) {
+                if (unchanged(previous)) {
                     result = { head: previous, changed: false };
                     return;
                 }
