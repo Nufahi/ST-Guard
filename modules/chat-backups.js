@@ -191,7 +191,9 @@ export function initChatBackups(context, accountLoader = loadAccount) {
     }
 
     async function download(snapshot) {
-        const url = URL.createObjectURL(await unpackSnapshot(snapshot));
+        const blob = await unpackSnapshot(snapshot);
+        // Keep the suggested .jsonl extension rather than letting the browser infer .txt.
+        const url = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'));
         const anchor = document.createElement('a');
         anchor.href = url;
         anchor.download = backupFileName(snapshot);
